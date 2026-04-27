@@ -282,7 +282,7 @@ import { Calculator, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import AqiGauge from '@/components/AqiGauge.vue'
 import { AIR_QUALITY_LEVELS, getAqiLevel } from '@/utils/constants'
-import { generateMockAqiResult } from '@/utils/mockData'
+import { aqiApi } from '@/api'
 
 const calculating = ref(false)
 const calculationResult = ref(null)
@@ -375,18 +375,22 @@ const handleCalculate = async () => {
   
   calculating.value = true
   
-  // 模拟计算，实际应该调用后端 API
-  setTimeout(() => {
-    // 根据输入值生成模拟结果
-    const values = Object.values(concentrationForm).filter(v => v !== null)
-    const avgValue = values.reduce((a, b) => a + b, 0) / values.length
-    const baseAqi = Math.min(500, Math.max(0, avgValue))
-    
-    calculationResult.value = generateMockAqiResult(baseAqi)
-    calculating.value = false
-    
+  try {
+    const result = await aqiApi.calculate({
+      pm2_5: concentrationForm.pm2_5,
+      pm10: concentrationForm.pm10,
+      so2: concentrationForm.so2,
+      no2: concentrationForm.no2,
+      co: concentrationForm.co,
+      o3: concentrationForm.o3
+    })
+    calculationResult.value = result
     ElMessage.success('计算成功')
-  }, 500)
+  } catch (error) {
+    ElMessage.error(error.message || '计算失败')
+  } finally {
+    calculating.value = false
+  }
 }
 
 const handleReset = () => {

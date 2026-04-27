@@ -3,12 +3,20 @@ package com.aqi.controller;
 import com.aqi.dto.ApiResponse;
 import com.aqi.dto.AqiCalculationRequest;
 import com.aqi.dto.AqiCalculationResult;
+import com.aqi.dto.AirQualityRecordDTO;
+import com.aqi.dto.PageResult;
+import com.aqi.mapper.AirQualityRecordMapper;
+import com.aqi.model.AirQualityLevel;
 import com.aqi.model.AirQualityRecord;
 import com.aqi.model.PollutantType;
 import com.aqi.repository.AirQualityRecordRepository;
 import com.aqi.service.AqiCalculationService;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 import java.math.BigDecimal;
@@ -28,8 +36,22 @@ public class AqiCalculationController {
     @Autowired
     private AirQualityRecordRepository airQualityRecordRepository;
 
+    @Autowired
+    private AirQualityRecordMapper airQualityRecordMapper;
+
     @PostMapping("/calculate")
     public ApiResponse<AqiCalculationResult> calculateAqi(@Valid @RequestBody AqiCalculationRequest request) {
+        boolean hasAnyConcentration = request.getPm2_5() != null
+                || request.getPm10() != null
+                || request.getSo2() != null
+                || request.getNo2() != null
+                || request.getCo() != null
+                || request.getO3() != null;
+        
+        if (!hasAnyConcentration) {
+            return ApiResponse.error(400, "至少需要传入一种污染物浓度参数");
+        }
+        
         AqiCalculationResult result = aqiCalculationService.calculateFromConcentrations(
                 request.getPm2_5(),
                 request.getPm10(),
@@ -41,23 +63,8 @@ public class AqiCalculationController {
         return ApiResponse.success(result);
     }
 
-    @GetMapping("/calculate")
-    public ApiResponse<AqiCalculationResult> calculateAqiByParams(
-            @RequestParam(required = false) BigDecimal pm2_5,
-            @RequestParam(required = false) BigDecimal pm10,
-            @RequestParam(required = false) BigDecimal so2,
-            @RequestParam(required = false) BigDecimal no2,
-            @RequestParam(required = false) BigDecimal co,
-            @RequestParam(required = false) BigDecimal o3
-    ) {
-        AqiCalculationResult result = aqiCalculationService.calculateFromConcentrations(
-                pm2_5, pm10, so2, no2, co, o3
-        );
-        return ApiResponse.success(result);
-    }
-
     @GetMapping("/station/{stationCode}")
-    public ApiResponse<AqiCalculationResult> getLatestByStation(
+    public ApiResponse<AirQualityRecordDTO> getLatestByStation(
             @PathVariable String stationCode
     ) {
         var recordOpt = airQualityRecordRepository.findFirstByStationCodeOrderByRecordTimeDesc(stationCode);
@@ -66,58 +73,56 @@ public class AqiCalculationController {
         }
         
         AirQualityRecord record = recordOpt.get();
-        AqiCalculationResult result = new AqiCalculationResult();
-        result.setAqi(record.getAqi());
-        result.setAirQualityLevel(record.getAirQualityLevel());
-        result.setPrimaryPollutant(record.getPrimaryPollutant());
+        AirQualityRecordDTO dto = airQualityRecordMapper.toDTO(record);
         
-        Map<PollutantType, BigDecimal> concentrations = new HashMap<>();
-        concentrations.put(PollutantType.PM2_5, record.getPm2_5());
-        concentrations.put(PollutantType.PM10, record.getPm10());
-        concentrations.put(PollutantType.SO2, record.getSo2());
-        concentrations.put(PollutantType.NO2, record.getNo2());
-        concentrations.put(PollutantType.CO, record.getCo());
-        concentrations.put(PollutantType.O3, record.getO3());
-        result.setConcentrationMap(concentrations);
-        
-        if (record.getAirQualityLevel() != null) {
-            result.setHealthAdvice(record.getAirQualityLevel().getHealthAdvice());
-            result.setLevelColor(record.getAirQualityLevel().getColor());
-        }
-        
-        return ApiResponse.success(result);
+        return ApiResponse.success(dto);
     }
 
     @GetMapping("/history")
-    public ApiResponse<List<AirQualityRecord>> getHistory(
-            @RequestParam String stationCode,
+    public ApiResponse<PageResult<AirQualityRecordDTO>> getHistory(
+            @RequestParam(required = false) String stationCode,
+            @RequestParam(required = false) String cityCode,
+            @RequestParam(required = false) String regionCode,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startTime,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endTime
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endTime,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size
     ) {
-        List<AirQualityRecord> records = airQualityRecordRepository
-                .findByStationCodeAndRecordTimeBetween(stationCode, startTime, endTime);
-        return ApiResponse.success(records);
-    }
-
-    @GetMapping("/city/{cityCode}/history")
-    public ApiResponse<List<AirQualityRecord>> getCityHistory(
-            @PathVariable String cityCode,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startTime,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endTime
-    ) {
-        List<AirQualityRecord> records = airQualityRecordRepository
-                .findByCityCodeAndRecordTimeBetween(cityCode, startTime, endTime);
-        return ApiResponse.success(records);
-    }
-
-    @GetMapping("/region/{regionCode}/history")
-    public ApiResponse<List<AirQualityRecord>> getRegionHistory(
-            @PathVariable String regionCode,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startTime,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endTime
-    ) {
-        List<AirQualityRecord> records = airQualityRecordRepository
-                .findByRegionCodeAndRecordTimeBetween(regionCode, startTime, endTime);
-        return ApiResponse.success(records);
+        int queryTypeCount = 0;
+        if (stationCode != null && !stationCode.isEmpty()) queryTypeCount++;
+        if (cityCode != null && !cityCode.isEmpty()) queryTypeCount++;
+        if (regionCode != null && !regionCode.isEmpty()) queryTypeCount++;
+        
+        if (queryTypeCount == 0) {
+            return ApiResponse.error(400, "必须指定 stationCode、cityCode 或 regionCode 中的一个");
+        }
+        if (queryTypeCount > 1) {
+            return ApiResponse.error(400, "只能指定 stationCode、cityCode 或 regionCode 中的一个");
+        }
+        
+        Pageable pageable = PageRequest.of(page - 1, size, Sort.by("recordTime").ascending());
+        Page<AirQualityRecord> recordPage;
+        
+        if (stationCode != null && !stationCode.isEmpty()) {
+            recordPage = airQualityRecordRepository.findByStationCodeAndRecordTimeBetween(
+                    stationCode, startTime, endTime, pageable);
+        } else if (cityCode != null && !cityCode.isEmpty()) {
+            recordPage = airQualityRecordRepository.findByCityCodeAndRecordTimeBetween(
+                    cityCode, startTime, endTime, pageable);
+        } else {
+            recordPage = airQualityRecordRepository.findByRegionCodeAndRecordTimeBetween(
+                    regionCode, startTime, endTime, pageable);
+        }
+        
+        List<AirQualityRecordDTO> dtoList = airQualityRecordMapper.toDTOList(recordPage.getContent());
+        
+        PageResult<AirQualityRecordDTO> pageResult = PageResult.of(
+                dtoList,
+                recordPage.getTotalElements(),
+                recordPage.getNumber() + 1,
+                recordPage.getSize()
+        );
+        
+        return ApiResponse.success(pageResult);
     }
 }

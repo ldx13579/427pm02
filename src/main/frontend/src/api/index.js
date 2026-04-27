@@ -25,25 +25,20 @@ export const aqiApi = {
   calculate(params) {
     return api.post('/aqi/calculate', params)
   },
-  calculateByQuery(params) {
-    return api.get('/aqi/calculate', { params })
-  },
   getLatestByStation(stationCode) {
     return api.get(`/aqi/station/${stationCode}`)
   },
-  getHistory(stationCode, startTime, endTime) {
+  getHistory(params) {
     return api.get('/aqi/history', {
-      params: { stationCode, startTime, endTime }
-    })
-  },
-  getCityHistory(cityCode, startTime, endTime) {
-    return api.get(`/aqi/city/${cityCode}/history`, {
-      params: { startTime, endTime }
-    })
-  },
-  getRegionHistory(regionCode, startTime, endTime) {
-    return api.get(`/aqi/region/${regionCode}/history`, {
-      params: { startTime, endTime }
+      params: {
+        stationCode: params.stationCode,
+        cityCode: params.cityCode,
+        regionCode: params.regionCode,
+        startTime: params.startTime,
+        endTime: params.endTime,
+        page: params.page || 1,
+        size: params.size || 20
+      }
     })
   }
 }

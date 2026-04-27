@@ -168,7 +168,7 @@ import * as echarts from 'echarts'
 import dayjs from 'dayjs'
 import PollutantTrend from '@/components/PollutantTrend.vue'
 import { MOCK_CITIES, MOCK_STATIONS, getAqiLevel } from '@/utils/constants'
-import { generateMockHistoryData } from '@/utils/mockData'
+import { aqiApi } from '@/api'
 
 const loading = ref(false)
 const chartRef = ref(null)
@@ -200,9 +200,7 @@ const filteredStations = computed(() => {
 })
 
 const tableData = computed(() => {
-  const start = (pagination.currentPage - 1) * pagination.pageSize
-  const end = start + pagination.pageSize
-  return allData.value.slice(start, end)
+  return allData.value
 })
 
 const getTagType = (level) => {
@@ -308,27 +306,32 @@ const updateChart = () => {
   chart.setOption(option)
 }
 
-const loadData = () => {
+const loadData = async () => {
   loading.value = true
   
-  setTimeout(() => {
-    if (filterForm.stationCode) {
-      const days = filterForm.dateRange ? 
-        dayjs(filterForm.dateRange[1]).diff(dayjs(filterForm.dateRange[0]), 'day') + 1 : 7
-      allData.value = generateMockHistoryData(filterForm.stationCode, Math.max(1, days))
-    } else if (filterForm.cityCode) {
-      const cityStations = MOCK_STATIONS.filter(s => s.cityCode === filterForm.cityCode)
-      if (cityStations.length > 0) {
-        allData.value = generateMockHistoryData(cityStations[0].code, 7)
-      } else {
-        allData.value = []
-      }
-    } else {
-      allData.value = generateMockHistoryData(MOCK_STATIONS[0].code, 7)
+  try {
+    const startTime = dayjs(filterForm.dateRange[0]).startOf('day').format('YYYY-MM-DDTHH:mm:ss')
+    const endTime = dayjs(filterForm.dateRange[1]).endOf('day').format('YYYY-MM-DDTHH:mm:ss')
+    
+    const params = {
+      startTime,
+      endTime,
+      page: pagination.currentPage,
+      size: pagination.pageSize
     }
     
-    pagination.total = allData.value.length
-    pagination.currentPage = 1
+    if (filterForm.stationCode) {
+      params.stationCode = filterForm.stationCode
+    } else if (filterForm.cityCode) {
+      params.cityCode = filterForm.cityCode
+    }
+    
+    const result = await aqiApi.getHistory(params)
+    
+    allData.value = result.records
+    pagination.total = result.total
+    pagination.currentPage = result.current
+    pagination.pageSize = result.size
     
     loading.value = false
     
@@ -339,7 +342,10 @@ const loadData = () => {
         updateChart()
       }
     })
-  }, 500)
+  } catch (error) {
+    ElMessage.error(error.message || '查询失败')
+    loading.value = false
+  }
 }
 
 const handleCityChange = () => {
@@ -370,11 +376,11 @@ const handleExport = () => {
 }
 
 const handleSizeChange = () => {
-  // 处理分页大小变化
+  loadData()
 }
 
 const handleCurrentChange = () => {
-  // 处理页码变化
+  loadData()
 }
 
 const handleResize = () => {
