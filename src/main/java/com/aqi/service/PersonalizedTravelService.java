@@ -262,19 +262,41 @@ public class PersonalizedTravelService {
         List<TimeWindow> windows = new ArrayList<>();
         
         if (profile.getCommuteStartTime() != null && profile.getCommuteEndTime() != null) {
-            TimeWindow morningWindow = new TimeWindow(
-                profile.getCommuteStartTime(),
-                profile.getCommuteStartTime().plusMinutes(30),
-                "上班通勤时段"
-            );
-            windows.add(morningWindow);
+            LocalTime morningStart = profile.getCommuteStartTime();
+            LocalTime morningEnd = morningStart.plusMinutes(30);
             
-            TimeWindow eveningWindow = new TimeWindow(
-                profile.getCommuteEndTime(),
-                profile.getCommuteEndTime().plusMinutes(30),
-                "下班通勤时段"
-            );
-            windows.add(eveningWindow);
+            if (morningEnd.isBefore(morningStart)) {
+                windows.add(new TimeWindow(
+                    morningStart,
+                    LocalTime.of(23, 59),
+                    "上班通勤时段(今日)"
+                ));
+                windows.add(new TimeWindow(
+                    LocalTime.of(0, 0),
+                    morningEnd,
+                    "上班通勤时段(次日)"
+                ));
+            } else {
+                windows.add(new TimeWindow(morningStart, morningEnd, "上班通勤时段"));
+            }
+            
+            LocalTime eveningStart = profile.getCommuteEndTime();
+            LocalTime eveningEnd = eveningStart.plusMinutes(30);
+            
+            if (eveningEnd.isBefore(eveningStart)) {
+                windows.add(new TimeWindow(
+                    eveningStart,
+                    LocalTime.of(23, 59),
+                    "下班通勤时段(今日)"
+                ));
+                windows.add(new TimeWindow(
+                    LocalTime.of(0, 0),
+                    eveningEnd,
+                    "下班通勤时段(次日)"
+                ));
+            } else {
+                windows.add(new TimeWindow(eveningStart, eveningEnd, "下班通勤时段"));
+            }
         }
         
         if (aqiContext.currentAqi != null) {

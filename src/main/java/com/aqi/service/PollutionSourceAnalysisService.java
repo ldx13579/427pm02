@@ -65,7 +65,11 @@ public class PollutionSourceAnalysisService {
         analysis.setRegionName(record.getRegionName());
         analysis.setAnalysisTime(actualTime);
         analysis.setTriggerAqi(record.getAqi());
-        analysis.setTriggerPollutant(record.getPrimaryPollutant());
+        PollutantType primaryPollutant = record.getPrimaryPollutant();
+        if (primaryPollutant == null) {
+            primaryPollutant = PollutantType.PM2_5;
+        }
+        analysis.setTriggerPollutant(primaryPollutant);
         analysis.setTriggerConcentration(getTriggerConcentration(record));
         analysis.setAnalysisStatus(PollutionSourceAnalysis.AnalysisStatus.COMPLETED);
         analysis.setBackwardTrajectoryHours(24);

@@ -5,6 +5,7 @@ import com.aqi.repository.WindFieldDataRepository;
 import com.aqi.repository.EnterpriseInfoRepository;
 import com.aqi.repository.TrafficFlowDataRepository;
 import com.aqi.repository.AirQualityRecordRepository;
+import com.aqi.repository.MonitoringStationRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
@@ -27,6 +28,12 @@ public class BackwardTrajectoryService {
     @Autowired
     private AirQualityRecordRepository airQualityRecordRepository;
 
+    @Autowired
+    private MonitoringStationRepository monitoringStationRepository;
+
+    private static final double WIND_SEARCH_RADIUS_KM = 10.0;
+    private static final double KM_PER_DEGREE_LAT = 111.0;
+
     private static final double EARTH_RADIUS_KM = 6371.0;
     private static final int DEFAULT_BACKWARD_HOURS = 24;
     private static final int TIME_STEP_MINUTES = 30;
@@ -44,10 +51,18 @@ public class BackwardTrajectoryService {
         }
         
         AirQualityRecord record = stationRecord.get();
-        double startLat = record.getAirQualityLevel() != null ? 
-            getStationLatitude(stationCode) : 39.9042;
-        double startLng = record.getAirQualityLevel() != null ? 
-            getStationLongitude(stationCode) : 116.4074;
+        
+        double startLat;
+        double startLng;
+        var stationOpt = monitoringStationRepository.findByCode(stationCode);
+        if (stationOpt.isPresent()) {
+            MonitoringStation station = stationOpt.get();
+            startLat = station.getLatitude() != null ? station.getLatitude() : 39.9042;
+            startLng = station.getLongitude() != null ? station.getLongitude() : 116.4074;
+        } else {
+            startLat = 39.9042;
+            startLng = 116.4074;
+        }
         
         int hours = backwardHours != null ? backwardHours : DEFAULT_BACKWARD_HOURS;
         int totalSteps = hours * 60 / TIME_STEP_MINUTES;
@@ -93,7 +108,11 @@ public class BackwardTrajectoryService {
         result.setTrajectoryPoints(trajectoryPoints);
         result.setSourceCandidates(candidates);
         result.setTriggerAqi(record.getAqi());
-        result.setTriggerPollutant(record.getPrimaryPollutant());
+        PollutantType primaryPollutant = record.getPrimaryPollutant();
+        if (primaryPollutant == null) {
+            primaryPollutant = PollutantType.PM2_5;
+        }
+        result.setTriggerPollutant(primaryPollutant);
         
         if (!candidates.isEmpty()) {
             result.setPrimarySource(candidates.get(0));
@@ -106,7 +125,21 @@ public class BackwardTrajectoryService {
         LocalDateTime startTime = time.minusHours(1);
         LocalDateTime endTime = time.plusHours(1);
         
-        List<WindFieldData> windDataList = windFieldDataRepository.findByRecordTimeBetween(startTime, endTime);
+        double latRange = WIND_SEARCH_RADIUS_KM / KM_PER_DEGREE_LAT;
+        double lngRange = WIND_SEARCH_RADIUS_KM / (KM_PER_DEGREE_LAT * Math.cos(Math.toRadians(lat)));
+        
+        double latMin = lat - latRange;
+        double latMax = lat + latRange;
+        double lngMin = lng - lngRange;
+        double lngMax = lng + lngRange;
+        
+        List<WindFieldData> windDataList = windFieldDataRepository.findByLatitudeBetweenAndLongitudeBetweenAndRecordTimeBetween(
+            latMin, latMax, lngMin, lngMax, startTime, endTime
+        );
+        
+        if (windDataList.isEmpty()) {
+            windDataList = windFieldDataRepository.findByRecordTimeBetween(startTime, endTime);
+        }
         
         if (windDataList.isEmpty()) {
             return null;
@@ -180,7 +213,11 @@ public class BackwardTrajectoryService {
     ) {
         List<SourceCandidate> candidates = new ArrayList<>();
         
-        for (TrajectoryPoint endPoint = trajectoryPoints.get(trajectoryPoints.size() - 1);
+        if (trajectoryPoints.isEmpty()) {
+            return candidates;
+        }
+        
+        TrajectoryPoint endPoint = trajectoryPoints.get(trajectoryPoints.size() - 1);
         
         double searchRadiusKm = 50.0;
         
