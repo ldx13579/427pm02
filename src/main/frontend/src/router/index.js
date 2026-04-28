@@ -24,6 +24,24 @@ const routes = [
     name: 'AqiCalculator',
     component: () => import('@/views/AqiCalculator.vue'),
     meta: { title: 'AQI 计算器' }
+  },
+  {
+    path: '/pollution-analysis',
+    name: 'PollutionSourceAnalysis',
+    component: () => import('@/views/PollutionSourceAnalysis.vue'),
+    meta: { title: '污染来源分析' }
+  },
+  {
+    path: '/health-intervention',
+    name: 'HealthIntervention',
+    component: () => import('@/views/HealthIntervention.vue'),
+    meta: { title: '健康干预建议' }
+  },
+  {
+    path: '/personalized-travel',
+    name: 'PersonalizedTravel',
+    component: () => import('@/views/PersonalizedTravel.vue'),
+    meta: { title: '个性化出行建议' }
   }
 ]
 

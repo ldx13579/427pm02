@@ -70,4 +70,131 @@ export const stationApi = {
   }
 }
 
+export const pollutionAnalysisApi = {
+  analyze(stationCode, analysisTime) {
+    return api.post('/pollution-analysis/analyze', null, {
+      params: {
+        stationCode,
+        analysisTime
+      }
+    })
+  },
+  getTrajectory(stationCode, analysisTime, backwardHours) {
+    return api.get('/pollution-analysis/trajectory', {
+      params: {
+        stationCode,
+        analysisTime,
+        backwardHours
+      }
+    })
+  },
+  getHistory(params) {
+    return api.get('/pollution-analysis/history', {
+      params: {
+        regionCode: params.regionCode,
+        stationCode: params.stationCode,
+        startTime: params.startTime,
+        endTime: params.endTime,
+        page: params.page || 1,
+        size: params.size || 20
+      }
+    })
+  },
+  getById(id) {
+    return api.get(`/pollution-analysis/${id}`)
+  },
+  getLawEnforcementCases(regionCode, startTime, endTime) {
+    return api.get('/pollution-analysis/law-enforcement-cases', {
+      params: {
+        regionCode,
+        startTime,
+        endTime
+      }
+    })
+  },
+  updateVerification(id, status, notes, verifiedBy) {
+    return api.post(`/pollution-analysis/${id}/verify`, null, {
+      params: {
+        status,
+        notes,
+        verifiedBy
+      }
+    })
+  }
+}
+
+export const healthInterventionApi = {
+  analyzeCorrelation(regionCode, startDate, endDate) {
+    return api.get('/health-intervention/correlation', {
+      params: {
+        regionCode,
+        startDate,
+        endDate
+      }
+    })
+  },
+  generate(regionCode) {
+    return api.post('/health-intervention/generate', null, {
+      params: { regionCode }
+    })
+  },
+  getHistory(params) {
+    return api.get('/health-intervention/history', {
+      params: {
+        regionCode: params.regionCode,
+        startDate: params.startDate,
+        endDate: params.endDate,
+        page: params.page || 1,
+        size: params.size || 20
+      }
+    })
+  },
+  getLatest(regionCode) {
+    return api.get('/health-intervention/latest', {
+      params: { regionCode }
+    })
+  },
+  markAsNotified(id) {
+    return api.post(`/health-intervention/${id}/mark-notified`)
+  }
+}
+
+export const personalizedTravelApi = {
+  saveProfile(profile) {
+    return api.post('/personalized-travel/profile', profile)
+  },
+  getProfile(userId) {
+    return api.get(`/personalized-travel/profile/${userId}`)
+  },
+  deleteProfile(userId) {
+    return api.delete(`/personalized-travel/profile/${userId}`)
+  },
+  generateAdvice(userId) {
+    return api.post('/personalized-travel/generate-advice', null, {
+      params: { userId }
+    })
+  },
+  getLatestAdvice(userId) {
+    return api.get('/personalized-travel/advice/latest', {
+      params: { userId }
+    })
+  },
+  getAdviceHistory(params) {
+    return api.get('/personalized-travel/advice/history', {
+      params: {
+        userId: params.userId,
+        startDate: params.startDate,
+        endDate: params.endDate,
+        page: params.page || 1,
+        size: params.size || 20
+      }
+    })
+  },
+  getQuickAdvice(userId) {
+    return api.get('/personalized-travel/quick-advice', {
+      params: { userId }
+    })
+  }
+}
+
 export default api
