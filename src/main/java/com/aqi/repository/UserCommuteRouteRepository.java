@@ -51,4 +51,7 @@ public interface UserCommuteRouteRepository extends JpaRepository<UserCommuteRou
     boolean existsByRouteCode(String routeCode);
 
     void deleteByUserId(String userId);
+
+    @Query("SELECT r FROM UserCommuteRoute r WHERE r.isActive = true")
+    List<UserCommuteRoute> findActiveRoutes();
 }

@@ -14,6 +14,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
@@ -21,6 +22,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.Month;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -55,6 +57,22 @@ public class PersonalizedTravelService {
     private static final int AQI_MODERATE_THRESHOLD = 100;
     private static final int AQI_UNHEALTHY_SENSITIVE_THRESHOLD = 150;
     private static final int AQI_UNHEALTHY_THRESHOLD = 200;
+    
+    private static final Map<UserHealthProfile.AllergyType, Set<PollutantType>> ALLERGY_POLLUTANT_MAPPING;
+    
+    static {
+        ALLERGY_POLLUTANT_MAPPING = new HashMap<>();
+        ALLERGY_POLLUTANT_MAPPING.put(UserHealthProfile.AllergyType.POLLEN, 
+            EnumSet.of(PollutantType.PM2_5, PollutantType.PM10, PollutantType.O3));
+        ALLERGY_POLLUTANT_MAPPING.put(UserHealthProfile.AllergyType.DUST_MITE, 
+            EnumSet.of(PollutantType.PM2_5, PollutantType.PM10));
+        ALLERGY_POLLUTANT_MAPPING.put(UserHealthProfile.AllergyType.MOLD, 
+            EnumSet.of(PollutantType.PM2_5, PollutantType.PM10));
+        ALLERGY_POLLUTANT_MAPPING.put(UserHealthProfile.AllergyType.ANIMAL, 
+            EnumSet.of(PollutantType.PM2_5));
+        ALLERGY_POLLUTANT_MAPPING.put(UserHealthProfile.AllergyType.OTHER, 
+            EnumSet.of(PollutantType.PM2_5, PollutantType.PM10));
+    }
 
     @Transactional
     public UserHealthProfile createOrUpdateUserProfile(UserHealthProfile profile) {
@@ -347,27 +365,154 @@ public class PersonalizedTravelService {
             return segments;
         }
         
+        List<AvoidSegmentInfo> highRiskSegments = new ArrayList<>();
+        
         if (aqiContext.currentAqi != null && aqiContext.currentAqi > AQI_MODERATE_THRESHOLD) {
-            List<TrafficFlowData.CongestionLevel> highCongestion = Arrays.asList(
-                TrafficFlowData.CongestionLevel.CONGESTED,
-                TrafficFlowData.CongestionLevel.SEVERE
+            List<AvoidSegmentInfo> realtimeAqiSegments = getHighPollutionSegmentsFromRealtimeData(
+                profile.getRegionCode(), aqiContext.currentAqi
             );
-            
-            LocalDateTime endTime = LocalDateTime.now();
-            LocalDateTime startTime = endTime.minusHours(24);
-            
-            List<TrafficFlowData> congestedRoads = trafficFlowRepository.findByRegionCodeAndCongestionLevelInAndRecordTimeBetween(
-                profile.getRegionCode(), highCongestion, startTime, endTime
-            );
-            
-            for (TrafficFlowData road : congestedRoads) {
-                segments.add(String.format("%s（拥堵等级：%s）", 
-                    road.getRoadName(), 
-                    road.getCongestionLevel() != null ? road.getCongestionLevel().getDescription() : "未知"));
+            highRiskSegments.addAll(realtimeAqiSegments);
+        }
+        
+        List<AvoidSegmentInfo> predictionSegments = getHighPollutionSegmentsFromPrediction(
+            profile.getRegionCode()
+        );
+        highRiskSegments.addAll(predictionSegments);
+        
+        if (aqiContext.currentAqi != null && aqiContext.currentAqi > AQI_MODERATE_THRESHOLD) {
+            List<AvoidSegmentInfo> congestionSegments = getCongestedSegments(profile.getRegionCode());
+            highRiskSegments.addAll(congestionSegments);
+        }
+        
+        Map<String, AvoidSegmentInfo> uniqueSegments = new LinkedHashMap<>();
+        for (AvoidSegmentInfo info : highRiskSegments) {
+            String key = info.roadName;
+            if (uniqueSegments.containsKey(key)) {
+                AvoidSegmentInfo existing = uniqueSegments.get(key);
+                existing.severity = Math.max(existing.severity, info.severity);
+                existing.reasons.addAll(info.reasons);
+            } else {
+                uniqueSegments.put(key, info);
+            }
+        }
+        
+        List<AvoidSegmentInfo> sortedSegments = new ArrayList<>(uniqueSegments.values());
+        sortedSegments.sort((a, b) -> Integer.compare(b.severity, a.severity));
+        
+        for (AvoidSegmentInfo info : sortedSegments) {
+            String reasons = String.join("、", info.reasons);
+            segments.add(String.format("%s（%s）", info.roadName, reasons));
+        }
+        
+        return segments;
+    }
+    
+    private List<AvoidSegmentInfo> getHighPollutionSegmentsFromRealtimeData(String regionCode, int currentAqi) {
+        List<AvoidSegmentInfo> segments = new ArrayList<>();
+        
+        LocalDateTime endTime = LocalDateTime.now();
+        LocalDateTime startTime = endTime.minusHours(2);
+        
+        List<AirQualityRecord> recentRecords = airQualityRepository
+            .findByRegionCodeOrderByRecordTimeDesc(regionCode, PageRequest.of(0, 10));
+        
+        for (AirQualityRecord record : recentRecords) {
+            if (record.getAqi() != null && record.getAqi() > AQI_MODERATE_THRESHOLD) {
+                int severity = calculatePollutionSeverity(record.getAqi());
+                String pollutantInfo = record.getPrimaryPollutant() != null 
+                    ? record.getPrimaryPollutant().getDescription() 
+                    : "空气污染";
+                
+                AvoidSegmentInfo info = new AvoidSegmentInfo();
+                info.roadName = record.getStationName() + "周边区域";
+                info.severity = severity;
+                info.reasons.add(String.format("实时AQI:%d（%s）", record.getAqi(), pollutantInfo));
+                segments.add(info);
             }
         }
         
         return segments;
+    }
+    
+    private List<AvoidSegmentInfo> getHighPollutionSegmentsFromPrediction(String regionCode) {
+        List<AvoidSegmentInfo> segments = new ArrayList<>();
+        
+        LocalDate today = LocalDate.now();
+        LocalDate tomorrow = today.plusDays(1);
+        
+        List<AqiPrediction> predictions = predictionRepository.findPredictionsForAnalysis(
+            regionCode, today, tomorrow.plusDays(1)
+        );
+        
+        for (AqiPrediction prediction : predictions) {
+            if (prediction.getPredictedAqi() != null && prediction.getPredictedAqi() > AQI_MODERATE_THRESHOLD) {
+                int severity = calculatePollutionSeverity(prediction.getPredictedAqi());
+                String pollutantInfo = prediction.getPredictedPrimaryPollutant() != null 
+                    ? prediction.getPredictedPrimaryPollutant().getDescription() 
+                    : "空气污染";
+                
+                AvoidSegmentInfo info = new AvoidSegmentInfo();
+                info.roadName = prediction.getStationName() != null 
+                    ? prediction.getStationName() + "周边区域" 
+                    : "该区域";
+                info.severity = severity;
+                info.reasons.add(String.format("预测AQI:%d（%s，%s）", 
+                    prediction.getPredictedAqi(), 
+                    pollutantInfo,
+                    prediction.getPredictionDate().equals(today) ? "今日" : "明日"));
+                segments.add(info);
+            }
+        }
+        
+        return segments;
+    }
+    
+    private List<AvoidSegmentInfo> getCongestedSegments(String regionCode) {
+        List<AvoidSegmentInfo> segments = new ArrayList<>();
+        
+        List<TrafficFlowData.CongestionLevel> highCongestion = Arrays.asList(
+            TrafficFlowData.CongestionLevel.CONGESTED,
+            TrafficFlowData.CongestionLevel.SEVERE
+        );
+        
+        LocalDateTime endTime = LocalDateTime.now();
+        LocalDateTime startTime = endTime.minusHours(24);
+        
+        List<TrafficFlowData> congestedRoads = trafficFlowRepository.findByRegionCodeAndCongestionLevelInAndRecordTimeBetween(
+            regionCode, highCongestion, startTime, endTime
+        );
+        
+        for (TrafficFlowData road : congestedRoads) {
+            int severity = road.getCongestionLevel() == TrafficFlowData.CongestionLevel.SEVERE ? 3 : 2;
+            
+            AvoidSegmentInfo info = new AvoidSegmentInfo();
+            info.roadName = road.getRoadName();
+            info.severity = severity;
+            info.reasons.add(String.format("拥堵等级：%s", 
+                road.getCongestionLevel() != null ? road.getCongestionLevel().getDescription() : "未知"));
+            segments.add(info);
+        }
+        
+        return segments;
+    }
+    
+    private int calculatePollutionSeverity(int aqi) {
+        if (aqi > AQI_UNHEALTHY_THRESHOLD) {
+            return 4;
+        } else if (aqi > AQI_UNHEALTHY_SENSITIVE_THRESHOLD) {
+            return 3;
+        } else if (aqi > AQI_MODERATE_THRESHOLD) {
+            return 2;
+        } else if (aqi > AQI_GOOD_THRESHOLD) {
+            return 1;
+        }
+        return 0;
+    }
+    
+    private static class AvoidSegmentInfo {
+        String roadName;
+        int severity;
+        Set<String> reasons = new LinkedHashSet<>();
     }
 
     private String generateTravelAdvice(
@@ -464,15 +609,101 @@ public class PersonalizedTravelService {
             UserHealthProfile profile,
             AqiContext aqiContext
     ) {
-        if (profile.getHasRespiratoryDisease() != null && profile.getHasRespiratoryDisease()) {
-            return HealthIntervention.MaskType.KN95;
+        boolean hasMatchingAllergyPollutant = checkAllergyPollutantMatch(profile, aqiContext);
+        boolean hasRespiratoryDisease = profile.getHasRespiratoryDisease() != null && profile.getHasRespiratoryDisease();
+        boolean isInAllergySeason = isInAllergySeason(profile);
+        
+        int protectionLevel = 0;
+        
+        if (hasRespiratoryDisease) {
+            protectionLevel = Math.max(protectionLevel, 3);
         }
         
-        if (aqiContext.currentAqi != null && aqiContext.currentAqi > AQI_UNHEALTHY_SENSITIVE_THRESHOLD) {
-            return HealthIntervention.MaskType.KN95;
+        if (hasMatchingAllergyPollutant) {
+            if (isInAllergySeason) {
+                protectionLevel = Math.max(protectionLevel, 3);
+            } else {
+                protectionLevel = Math.max(protectionLevel, 2);
+            }
         }
         
-        return HealthIntervention.MaskType.SURGICAL;
+        if (aqiContext.currentAqi != null) {
+            if (aqiContext.currentAqi > AQI_UNHEALTHY_SENSITIVE_THRESHOLD) {
+                protectionLevel = Math.max(protectionLevel, 3);
+            } else if (aqiContext.currentAqi > AQI_MODERATE_THRESHOLD) {
+                protectionLevel = Math.max(protectionLevel, 2);
+            }
+        }
+        
+        if (hasMatchingAllergyPollutant && aqiContext.currentAqi != null && 
+            aqiContext.currentAqi > AQI_MODERATE_THRESHOLD) {
+            protectionLevel = Math.max(protectionLevel, 4);
+        }
+        
+        return switch (protectionLevel) {
+            case 4 -> HealthIntervention.MaskType.FFP2;
+            case 3 -> HealthIntervention.MaskType.KN95;
+            case 2 -> HealthIntervention.MaskType.SURGICAL;
+            default -> HealthIntervention.MaskType.SURGICAL;
+        };
+    }
+    
+    private boolean checkAllergyPollutantMatch(UserHealthProfile profile, AqiContext aqiContext) {
+        if (profile.getHasAllergy() == null || !profile.getHasAllergy()) {
+            return false;
+        }
+        
+        if (aqiContext.primaryPollutant == null) {
+            return false;
+        }
+        
+        Set<UserHealthProfile.AllergyType> allergyTypes = profile.getAllergyTypes();
+        if (allergyTypes == null || allergyTypes.isEmpty()) {
+            return false;
+        }
+        
+        for (UserHealthProfile.AllergyType allergy : allergyTypes) {
+            Set<PollutantType> relatedPollutants = ALLERGY_POLLUTANT_MAPPING.get(allergy);
+            if (relatedPollutants != null && relatedPollutants.contains(aqiContext.primaryPollutant)) {
+                return true;
+            }
+        }
+        
+        return false;
+    }
+    
+    private boolean isInAllergySeason(UserHealthProfile profile) {
+        if (profile.getAllergyTypes() == null || profile.getAllergyTypes().isEmpty()) {
+            return false;
+        }
+        
+        boolean hasSeasonalAllergy = profile.getAllergyTypes().contains(UserHealthProfile.AllergyType.POLLEN) ||
+            profile.getAllergyTypes().contains(UserHealthProfile.AllergyType.MOLD);
+        
+        if (!hasSeasonalAllergy) {
+            return false;
+        }
+        
+        Month currentMonth = LocalDate.now().getMonth();
+        
+        if (profile.getAllergySeasonStartMonth() != null && profile.getAllergySeasonEndMonth() != null) {
+            int startMonth = profile.getAllergySeasonStartMonth();
+            int endMonth = profile.getAllergySeasonEndMonth();
+            int current = currentMonth.getValue();
+            
+            if (startMonth <= endMonth) {
+                return current >= startMonth && current <= endMonth;
+            } else {
+                return current >= startMonth || current <= endMonth;
+            }
+        }
+        
+        return isDefaultAllergySeason(currentMonth);
+    }
+    
+    private boolean isDefaultAllergySeason(Month month) {
+        return month == Month.MARCH || month == Month.APRIL || month == Month.MAY ||
+            month == Month.SEPTEMBER || month == Month.OCTOBER;
     }
 
     public Page<PersonalizedTravelAdvice> getTravelAdviceHistory(
@@ -848,5 +1079,38 @@ public class PersonalizedTravelService {
         }
         
         return baseAdvice;
+    }
+    
+    @Scheduled(cron = "0 0 2 * * ?")
+    @Transactional
+    public void refreshAllRoutePharmaciesDaily() {
+        List<UserCommuteRoute> activeRoutes = commuteRouteRepository.findActiveRoutes();
+        
+        int refreshedCount = 0;
+        for (UserCommuteRoute route : activeRoutes) {
+            try {
+                updateNearbyPharmacies(route);
+                route.setUpdatedAt(LocalDateTime.now());
+                commuteRouteRepository.save(route);
+                refreshedCount++;
+            } catch (Exception e) {
+                System.err.println("刷新路线药店信息失败，路线ID: " + route.getId() + ", 错误: " + e.getMessage());
+            }
+        }
+        
+        System.out.println("定时任务完成：共刷新 " + refreshedCount + " 条路线的药店信息");
+    }
+    
+    @Transactional
+    public void refreshRoutePharmacies(Long routeId) {
+        Optional<UserCommuteRoute> routeOpt = commuteRouteRepository.findById(routeId);
+        if (routeOpt.isEmpty()) {
+            throw new IllegalArgumentException("路线不存在");
+        }
+        
+        UserCommuteRoute route = routeOpt.get();
+        updateNearbyPharmacies(route);
+        route.setUpdatedAt(LocalDateTime.now());
+        commuteRouteRepository.save(route);
     }
 }

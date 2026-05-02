@@ -221,4 +221,20 @@ public class PersonalizedTravelController {
         List<PharmacyLocation> pharmacies = travelService.getNearbyPharmaciesForRoute(routeOpt.get());
         return ApiResponse.success(pharmacies);
     }
+
+    @Operation(summary = "刷新路线药店信息", description = "手动刷新指定通勤路线的药店列表（同步营业时长和新增药店）")
+    @PostMapping("/commute-route/{id}/refresh-pharmacies")
+    public ApiResponse<UserCommuteRoute> refreshRoutePharmacies(
+            @Parameter(description = "路线ID") @PathVariable Long id
+    ) {
+        try {
+            travelService.refreshRoutePharmacies(id);
+            Optional<UserCommuteRoute> routeOpt = travelService.getCommuteRouteById(id);
+            return routeOpt
+                .map(route -> ApiResponse.success(route, "药店信息已刷新"))
+                .orElse(ApiResponse.error("路线不存在"));
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(e.getMessage());
+        }
+    }
 }

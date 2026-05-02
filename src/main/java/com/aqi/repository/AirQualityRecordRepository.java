@@ -45,4 +45,7 @@ public interface AirQualityRecordRepository extends JpaRepository<AirQualityReco
     
     @Query("SELECT r FROM AirQualityRecord r WHERE r.regionCode = :regionCode AND r.recordTime <= :time ORDER BY r.recordTime DESC")
     List<AirQualityRecord> findLatestByRegionCode(@Param("regionCode") String regionCode, @Param("time") LocalDateTime time);
+
+    @Query("SELECT r FROM AirQualityRecord r WHERE r.regionCode = :regionCode ORDER BY r.recordTime DESC")
+    List<AirQualityRecord> findByRegionCodeOrderByRecordTimeDesc(@Param("regionCode") String regionCode, Pageable pageable);
 }

@@ -286,6 +286,9 @@ export const personalizedTravelApi = {
   getNearbyPharmacies(routeId) {
     return api.get(`/personalized-travel/commute-route/${routeId}/pharmacies`)
   },
+  refreshRoutePharmacies(routeId) {
+    return api.post(`/personalized-travel/commute-route/${routeId}/refresh-pharmacies`)
+  },
   getLatestAdvice(userId) {
     return api.get('/personalized-travel/advice/latest', {
       params: { userId }
