@@ -88,6 +88,60 @@ export const pollutionAnalysisApi = {
       }
     })
   },
+  generateHeatmap(stationCode, analysisTime, backwardHours) {
+    return api.post('/pollution-analysis/heatmap/generate', null, {
+      params: {
+        stationCode,
+        analysisTime,
+        backwardHours
+      }
+    })
+  },
+  getHeatmapHistory(params) {
+    return api.get('/pollution-analysis/heatmap/history', {
+      params: {
+        regionCode: params.regionCode,
+        stationCode: params.stationCode,
+        startTime: params.startTime,
+        endTime: params.endTime,
+        page: params.page || 1,
+        size: params.size || 20
+      }
+    })
+  },
+  getHeatmapById(id) {
+    return api.get(`/pollution-analysis/heatmap/${id}`)
+  },
+  generateReport(stationCode, analysisTime, format) {
+    return api.post('/pollution-analysis/report/generate', null, {
+      params: {
+        stationCode,
+        analysisTime,
+        format
+      }
+    })
+  },
+  getReportHistory(params) {
+    return api.get('/pollution-analysis/report/history', {
+      params: {
+        regionCode: params.regionCode,
+        stationCode: params.stationCode,
+        startDate: params.startDate,
+        endDate: params.endDate,
+        page: params.page || 1,
+        size: params.size || 20
+      }
+    })
+  },
+  getReportById(id) {
+    return api.get(`/pollution-analysis/report/${id}`)
+  },
+  exportReportAsHtml(id) {
+    return `/api/pollution-analysis/report/${id}/html`
+  },
+  exportReportAsText(id) {
+    return `/api/pollution-analysis/report/${id}/text`
+  },
   getHistory(params) {
     return api.get('/pollution-analysis/history', {
       params: {
@@ -138,6 +192,35 @@ export const healthInterventionApi = {
       params: { regionCode }
     })
   },
+  triggerWarningCheck() {
+    return api.post('/health-intervention/notifications/check')
+  },
+  sendNotification(id) {
+    return api.post(`/health-intervention/notifications/${id}/send`)
+  },
+  getNotificationHistory(params) {
+    return api.get('/health-intervention/notifications/history', {
+      params: {
+        userId: params.userId,
+        regionCode: params.regionCode,
+        type: params.type,
+        status: params.status,
+        startDate: params.startDate,
+        endDate: params.endDate,
+        page: params.page || 1,
+        size: params.size || 20
+      }
+    })
+  },
+  getNotificationById(id) {
+    return api.get(`/health-intervention/notifications/${id}`)
+  },
+  getUnreadNotifications(userId) {
+    return api.get(`/health-intervention/notifications/unread/${userId}`)
+  },
+  markNotificationAsRead(id) {
+    return api.post(`/health-intervention/notifications/${id}/mark-read`)
+  },
   getHistory(params) {
     return api.get('/health-intervention/history', {
       params: {
@@ -173,6 +256,35 @@ export const personalizedTravelApi = {
     return api.post('/personalized-travel/generate-advice', null, {
       params: { userId }
     })
+  },
+  generateAdviceWithRoute(userId, routeId) {
+    return api.post('/personalized-travel/generate-advice-with-route', null, {
+      params: {
+        userId,
+        routeId
+      }
+    })
+  },
+  createCommuteRoute(route) {
+    return api.post('/personalized-travel/commute-route', route)
+  },
+  updateCommuteRoute(id, route) {
+    return api.put(`/personalized-travel/commute-route/${id}`, route)
+  },
+  deleteCommuteRoute(id) {
+    return api.delete(`/personalized-travel/commute-route/${id}`)
+  },
+  getCommuteRoutesByUser(userId) {
+    return api.get(`/personalized-travel/commute-route/user/${userId}`)
+  },
+  getPreferredRoute(userId) {
+    return api.get(`/personalized-travel/commute-route/preferred/${userId}`)
+  },
+  getCommuteRouteById(id) {
+    return api.get(`/personalized-travel/commute-route/${id}`)
+  },
+  getNearbyPharmacies(routeId) {
+    return api.get(`/personalized-travel/commute-route/${routeId}/pharmacies`)
   },
   getLatestAdvice(userId) {
     return api.get('/personalized-travel/advice/latest', {

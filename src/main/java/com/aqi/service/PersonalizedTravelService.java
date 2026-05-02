@@ -6,6 +6,9 @@ import com.aqi.repository.PersonalizedTravelAdviceRepository;
 import com.aqi.repository.AirQualityRecordRepository;
 import com.aqi.repository.AqiPredictionRepository;
 import com.aqi.repository.TrafficFlowDataRepository;
+import com.aqi.repository.UserCommuteRouteRepository;
+import com.aqi.repository.PharmacyLocationRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -19,6 +22,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class PersonalizedTravelService {
@@ -37,6 +41,15 @@ public class PersonalizedTravelService {
 
     @Autowired
     private TrafficFlowDataRepository trafficFlowRepository;
+
+    @Autowired
+    private UserCommuteRouteRepository commuteRouteRepository;
+
+    @Autowired
+    private PharmacyLocationRepository pharmacyLocationRepository;
+
+    private static final double PHARMACY_SEARCH_RADIUS_KM = 2.0;
+    private static final double EARTH_RADIUS_KM = 6371.0;
 
     private static final int AQI_GOOD_THRESHOLD = 50;
     private static final int AQI_MODERATE_THRESHOLD = 100;
@@ -520,5 +533,320 @@ public class PersonalizedTravelService {
         PollutantType primaryPollutant;
         Integer predictionMinAqi;
         Integer predictionMaxAqi;
+    }
+
+    @Transactional
+    public UserCommuteRoute createCommuteRoute(UserCommuteRoute route) {
+        if (route.getUserId() == null || route.getUserId().isEmpty()) {
+            throw new IllegalArgumentException("用户ID不能为空");
+        }
+        
+        if (route.getStartAddress() == null || route.getStartAddress().isEmpty()) {
+            throw new IllegalArgumentException("起点地址不能为空");
+        }
+        
+        if (route.getEndAddress() == null || route.getEndAddress().isEmpty()) {
+            throw new IllegalArgumentException("终点地址不能为空");
+        }
+        
+        route.setRouteCode(generateRouteCode());
+        
+        if (route.getIsPreferred() != null && route.getIsPreferred()) {
+            List<UserCommuteRoute> existingRoutes = commuteRouteRepository.findByUserIdAndIsActiveTrue(route.getUserId());
+            for (UserCommuteRoute existing : existingRoutes) {
+                if (existing.getIsPreferred() != null && existing.getIsPreferred()) {
+                    existing.setIsPreferred(false);
+                    commuteRouteRepository.save(existing);
+                }
+            }
+        }
+        
+        UserCommuteRoute savedRoute = commuteRouteRepository.save(route);
+        
+        updateNearbyPharmacies(savedRoute);
+        
+        return savedRoute;
+    }
+
+    @Transactional
+    public UserCommuteRoute updateCommuteRoute(Long id, UserCommuteRoute routeUpdates) {
+        Optional<UserCommuteRoute> existingOpt = commuteRouteRepository.findById(id);
+        if (existingOpt.isEmpty()) {
+            throw new IllegalArgumentException("通勤路线不存在");
+        }
+        
+        UserCommuteRoute existing = existingOpt.get();
+        
+        if (routeUpdates.getRouteName() != null) {
+            existing.setRouteName(routeUpdates.getRouteName());
+        }
+        if (routeUpdates.getRouteType() != null) {
+            existing.setRouteType(routeUpdates.getRouteType());
+        }
+        if (routeUpdates.getStartAddress() != null) {
+            existing.setStartAddress(routeUpdates.getStartAddress());
+        }
+        if (routeUpdates.getStartLatitude() != null) {
+            existing.setStartLatitude(routeUpdates.getStartLatitude());
+        }
+        if (routeUpdates.getStartLongitude() != null) {
+            existing.setStartLongitude(routeUpdates.getStartLongitude());
+        }
+        if (routeUpdates.getEndAddress() != null) {
+            existing.setEndAddress(routeUpdates.getEndAddress());
+        }
+        if (routeUpdates.getEndLatitude() != null) {
+            existing.setEndLatitude(routeUpdates.getEndLatitude());
+        }
+        if (routeUpdates.getEndLongitude() != null) {
+            existing.setEndLongitude(routeUpdates.getEndLongitude());
+        }
+        if (routeUpdates.getWaypoints() != null) {
+            existing.setWaypoints(routeUpdates.getWaypoints());
+        }
+        if (routeUpdates.getDistanceKm() != null) {
+            existing.setDistanceKm(routeUpdates.getDistanceKm());
+        }
+        if (routeUpdates.getEstimatedDurationMinutes() != null) {
+            existing.setEstimatedDurationMinutes(routeUpdates.getEstimatedDurationMinutes());
+        }
+        if (routeUpdates.getCommuteMode() != null) {
+            existing.setCommuteMode(routeUpdates.getCommuteMode());
+        }
+        if (routeUpdates.getMorningCommuteStart() != null) {
+            existing.setMorningCommuteStart(routeUpdates.getMorningCommuteStart());
+        }
+        if (routeUpdates.getMorningCommuteEnd() != null) {
+            existing.setMorningCommuteEnd(routeUpdates.getMorningCommuteEnd());
+        }
+        if (routeUpdates.getEveningCommuteStart() != null) {
+            existing.setEveningCommuteStart(routeUpdates.getEveningCommuteStart());
+        }
+        if (routeUpdates.getEveningCommuteEnd() != null) {
+            existing.setEveningCommuteEnd(routeUpdates.getEveningCommuteEnd());
+        }
+        if (routeUpdates.getWorkDays() != null) {
+            existing.setWorkDays(routeUpdates.getWorkDays());
+        }
+        if (routeUpdates.getIsPreferred() != null && routeUpdates.getIsPreferred()) {
+            List<UserCommuteRoute> existingRoutes = commuteRouteRepository.findByUserIdAndIsActiveTrue(existing.getUserId());
+            for (UserCommuteRoute r : existingRoutes) {
+                if (!r.getId().equals(id) && r.getIsPreferred() != null && r.getIsPreferred()) {
+                    r.setIsPreferred(false);
+                    commuteRouteRepository.save(r);
+                }
+            }
+            existing.setIsPreferred(true);
+        }
+        
+        existing.setUpdatedAt(LocalDateTime.now());
+        
+        UserCommuteRoute updatedRoute = commuteRouteRepository.save(existing);
+        
+        updateNearbyPharmacies(updatedRoute);
+        
+        return updatedRoute;
+    }
+
+    @Transactional
+    public void deleteCommuteRoute(Long id) {
+        Optional<UserCommuteRoute> existingOpt = commuteRouteRepository.findById(id);
+        if (existingOpt.isEmpty()) {
+            throw new IllegalArgumentException("通勤路线不存在");
+        }
+        
+        UserCommuteRoute existing = existingOpt.get();
+        existing.setIsActive(false);
+        existing.setUpdatedAt(LocalDateTime.now());
+        
+        commuteRouteRepository.save(existing);
+    }
+
+    public Optional<UserCommuteRoute> getCommuteRouteById(Long id) {
+        return commuteRouteRepository.findById(id);
+    }
+
+    public List<UserCommuteRoute> getCommuteRoutesByUserId(String userId) {
+        return commuteRouteRepository.findActiveRoutesByUserId(userId);
+    }
+
+    public Optional<UserCommuteRoute> getPreferredCommuteRoute(String userId) {
+        return commuteRouteRepository.findByUserIdAndIsPreferredTrue(userId);
+    }
+
+    public List<PharmacyLocation> getNearbyPharmaciesForRoute(UserCommuteRoute route) {
+        List<PharmacyLocation> pharmacies = new ArrayList<>();
+        
+        if (route.getStartLatitude() != null && route.getStartLongitude() != null) {
+            List<PharmacyLocation> startPharmacies = findNearbyPharmacies(
+                route.getStartLatitude(),
+                route.getStartLongitude()
+            );
+            pharmacies.addAll(startPharmacies);
+        }
+        
+        if (route.getEndLatitude() != null && route.getEndLongitude() != null) {
+            List<PharmacyLocation> endPharmacies = findNearbyPharmacies(
+                route.getEndLatitude(),
+                route.getEndLongitude()
+            );
+            pharmacies.addAll(endPharmacies);
+        }
+        
+        Map<Long, PharmacyLocation> uniquePharmacies = new LinkedHashMap<>();
+        for (PharmacyLocation pharmacy : pharmacies) {
+            uniquePharmacies.put(pharmacy.getId(), pharmacy);
+        }
+        
+        return new ArrayList<>(uniquePharmacies.values());
+    }
+
+    private List<PharmacyLocation> findNearbyPharmacies(double lat, double lng) {
+        double latRange = PHARMACY_SEARCH_RADIUS_KM / 111.0;
+        double lngRange = PHARMACY_SEARCH_RADIUS_KM / (111.0 * Math.cos(Math.toRadians(lat)));
+        
+        List<PharmacyLocation> candidates = pharmacyLocationRepository.findActivePharmaciesInArea(
+            lat - latRange,
+            lat + latRange,
+            lng - lngRange,
+            lng + lngRange
+        );
+        
+        List<PharmacyLocationWithDistance> withDistance = new ArrayList<>();
+        for (PharmacyLocation pharmacy : candidates) {
+            if (pharmacy.getLatitude() != null && pharmacy.getLongitude() != null) {
+                double distance = calculateDistance(
+                    lat, lng,
+                    pharmacy.getLatitude(), pharmacy.getLongitude()
+                );
+                if (distance <= PHARMACY_SEARCH_RADIUS_KM) {
+                    withDistance.add(new PharmacyLocationWithDistance(pharmacy, distance));
+                }
+            }
+        }
+        
+        withDistance.sort(Comparator.comparingDouble(p -> p.distance));
+        
+        List<PharmacyLocation> result = new ArrayList<>();
+        for (int i = 0; i < Math.min(5, withDistance.size()); i++) {
+            PharmacyLocationWithDistance pwd = withDistance.get(i);
+            pwd.pharmacy.setDistanceFromRoute(BigDecimal.valueOf(pwd.distance).setScale(2, RoundingMode.HALF_UP));
+            pwd.pharmacy.setWalkTimeMinutes(estimateWalkTime(pwd.distance));
+            result.add(pwd.pharmacy);
+        }
+        
+        return result;
+    }
+
+    private void updateNearbyPharmacies(UserCommuteRoute route) {
+        List<PharmacyLocation> pharmacies = getNearbyPharmaciesForRoute(route);
+        
+        if (!pharmacies.isEmpty()) {
+            List<Map<String, Object>> pharmacyInfo = new ArrayList<>();
+            for (PharmacyLocation pharmacy : pharmacies) {
+                Map<String, Object> info = new LinkedHashMap<>();
+                info.put("id", pharmacy.getId());
+                info.put("name", pharmacy.getPharmacyName());
+                info.put("address", pharmacy.getAddress());
+                info.put("latitude", pharmacy.getLatitude());
+                info.put("longitude", pharmacy.getLongitude());
+                info.put("phone", pharmacy.getPhoneNumber());
+                info.put("businessHours", pharmacy.getBusinessHours());
+                info.put("is24h", pharmacy.getIs24h());
+                info.put("distanceKm", pharmacy.getDistanceFromRoute());
+                info.put("walkTimeMinutes", pharmacy.getWalkTimeMinutes());
+                info.put("rating", pharmacy.getRating());
+                pharmacyInfo.add(info);
+            }
+            
+            try {
+                ObjectMapper mapper = new ObjectMapper();
+                route.setNearbyPharmacies(mapper.writeValueAsString(pharmacyInfo));
+                commuteRouteRepository.save(route);
+            } catch (Exception e) {
+                System.err.println("序列化药店信息失败: " + e.getMessage());
+            }
+        }
+    }
+
+    private double calculateDistance(double lat1, double lng1, double lat2, double lng2) {
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLng = Math.toRadians(lng2 - lng1);
+        
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
+            Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        
+        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        
+        return EARTH_RADIUS_KM * c;
+    }
+
+    private Integer estimateWalkTime(double distanceKm) {
+        double walkSpeedKmPerHour = 4.5;
+        double timeHours = distanceKm / walkSpeedKmPerHour;
+        return (int) Math.ceil(timeHours * 60);
+    }
+
+    private String generateRouteCode() {
+        return "ROUTE_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+    }
+
+    private static class PharmacyLocationWithDistance {
+        PharmacyLocation pharmacy;
+        double distance;
+
+        PharmacyLocationWithDistance(PharmacyLocation pharmacy, double distance) {
+            this.pharmacy = pharmacy;
+            this.distance = distance;
+        }
+    }
+
+    @Transactional
+    public PersonalizedTravelAdvice generateTravelAdviceWithRoute(String userId, Long routeId) {
+        Optional<UserHealthProfile> profileOpt = userProfileRepository.findByUserId(userId);
+        if (profileOpt.isEmpty()) {
+            throw new IllegalArgumentException("用户健康档案不存在，请先创建档案");
+        }
+        
+        Optional<UserCommuteRoute> routeOpt = routeId != null ? 
+            commuteRouteRepository.findById(routeId) : 
+            commuteRouteRepository.findByUserIdAndIsPreferredTrue(userId);
+        
+        PersonalizedTravelAdvice baseAdvice = generateTravelAdvice(userId);
+        
+        if (routeOpt.isPresent()) {
+            UserCommuteRoute route = routeOpt.get();
+            
+            List<PharmacyLocation> pharmacies = getNearbyPharmaciesForRoute(route);
+            
+            StringBuilder pharmacyInfo = new StringBuilder();
+            for (int i = 0; i < pharmacies.size(); i++) {
+                if (i > 0) pharmacyInfo.append("; ");
+                PharmacyLocation p = pharmacies.get(i);
+                pharmacyInfo.append(p.getPharmacyName())
+                    .append(" (距离: ").append(p.getDistanceFromRoute()).append("km, ")
+                    .append("步行: ").append(p.getWalkTimeMinutes()).append("分钟");
+                if (p.getIs24h() != null && p.getIs24h()) {
+                    pharmacyInfo.append(", 24小时营业");
+                }
+                pharmacyInfo.append(")");
+            }
+            
+            if (pharmacyInfo.length() > 0) {
+                String existingAdvice = baseAdvice.getTravelAdvice() != null ? baseAdvice.getTravelAdvice() : "";
+                baseAdvice.setTravelAdvice(existingAdvice + " 沿途药店：" + pharmacyInfo.toString());
+            }
+            
+            if (route.getAvoidSegments() != null && !route.getAvoidSegments().isEmpty()) {
+                String existingAvoid = baseAdvice.getAvoidSegments() != null ? baseAdvice.getAvoidSegments() : "";
+                if (!existingAvoid.isEmpty()) {
+                    existingAvoid += "; ";
+                }
+                baseAdvice.setAvoidSegments(existingAvoid + route.getAvoidSegments());
+            }
+        }
+        
+        return baseAdvice;
     }
 }

@@ -4,6 +4,8 @@ import com.aqi.dto.ApiResponse;
 import com.aqi.dto.PageResult;
 import com.aqi.model.PersonalizedTravelAdvice;
 import com.aqi.model.UserHealthProfile;
+import com.aqi.model.UserCommuteRoute;
+import com.aqi.model.PharmacyLocation;
 import com.aqi.service.PersonalizedTravelService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -13,6 +15,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 @Tag(name = "个性化出行", description = "用户健康档案管理、个性化出行建议生成")
@@ -119,5 +122,103 @@ public class PersonalizedTravelController {
         } catch (IllegalArgumentException e) {
             return ApiResponse.error(e.getMessage());
         }
+    }
+
+    @Operation(summary = "结合路线生成出行建议", description = "基于用户健康档案和通勤路线生成个性化出行建议")
+    @PostMapping("/generate-advice-with-route")
+    public ApiResponse<PersonalizedTravelAdvice> generateAdviceWithRoute(
+            @Parameter(description = "用户ID") @RequestParam String userId,
+            @Parameter(description = "路线ID（可选，默认使用首选路线）")
+            @RequestParam(required = false) Long routeId
+    ) {
+        try {
+            PersonalizedTravelAdvice advice = travelService.generateTravelAdviceWithRoute(userId, routeId);
+            return ApiResponse.success(advice, "个性化出行建议已生成（含路线信息）");
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(e.getMessage());
+        }
+    }
+
+    @Operation(summary = "创建通勤路线", description = "创建新的用户通勤路线")
+    @PostMapping("/commute-route")
+    public ApiResponse<UserCommuteRoute> createCommuteRoute(
+            @Parameter(description = "通勤路线信息") @RequestBody UserCommuteRoute route
+    ) {
+        try {
+            UserCommuteRoute savedRoute = travelService.createCommuteRoute(route);
+            return ApiResponse.success(savedRoute, "通勤路线创建成功");
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(e.getMessage());
+        }
+    }
+
+    @Operation(summary = "更新通勤路线", description = "更新已有的通勤路线信息")
+    @PutMapping("/commute-route/{id}")
+    public ApiResponse<UserCommuteRoute> updateCommuteRoute(
+            @Parameter(description = "路线ID") @PathVariable Long id,
+            @Parameter(description = "更新的路线信息") @RequestBody UserCommuteRoute routeUpdates
+    ) {
+        try {
+            UserCommuteRoute updatedRoute = travelService.updateCommuteRoute(id, routeUpdates);
+            return ApiResponse.success(updatedRoute, "通勤路线更新成功");
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(e.getMessage());
+        }
+    }
+
+    @Operation(summary = "删除通勤路线", description = "软删除指定的通勤路线")
+    @DeleteMapping("/commute-route/{id}")
+    public ApiResponse<Void> deleteCommuteRoute(
+            @Parameter(description = "路线ID") @PathVariable Long id
+    ) {
+        try {
+            travelService.deleteCommuteRoute(id);
+            return ApiResponse.success(null, "通勤路线已删除");
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(e.getMessage());
+        }
+    }
+
+    @Operation(summary = "获取用户通勤路线列表", description = "获取指定用户的所有活跃通勤路线")
+    @GetMapping("/commute-route/user/{userId}")
+    public ApiResponse<List<UserCommuteRoute>> getCommuteRoutesByUser(
+            @Parameter(description = "用户ID") @PathVariable String userId
+    ) {
+        List<UserCommuteRoute> routes = travelService.getCommuteRoutesByUserId(userId);
+        return ApiResponse.success(routes);
+    }
+
+    @Operation(summary = "获取用户首选通勤路线", description = "获取用户设置为首选的通勤路线")
+    @GetMapping("/commute-route/preferred/{userId}")
+    public ApiResponse<UserCommuteRoute> getPreferredRoute(
+            @Parameter(description = "用户ID") @PathVariable String userId
+    ) {
+        return travelService.getPreferredCommuteRoute(userId)
+            .map(ApiResponse::success)
+            .orElse(ApiResponse.error("用户未设置首选路线"));
+    }
+
+    @Operation(summary = "获取路线详情", description = "根据ID获取单个通勤路线的详细信息")
+    @GetMapping("/commute-route/{id}")
+    public ApiResponse<UserCommuteRoute> getCommuteRouteById(
+            @Parameter(description = "路线ID") @PathVariable Long id
+    ) {
+        return travelService.getCommuteRouteById(id)
+            .map(route -> ApiResponse.success(route))
+            .orElse(ApiResponse.error("路线不存在"));
+    }
+
+    @Operation(summary = "获取路线附近药店", description = "查询指定通勤路线沿途的药店位置")
+    @GetMapping("/commute-route/{id}/pharmacies")
+    public ApiResponse<List<PharmacyLocation>> getNearbyPharmacies(
+            @Parameter(description = "路线ID") @PathVariable Long id
+    ) {
+        Optional<UserCommuteRoute> routeOpt = travelService.getCommuteRouteById(id);
+        if (routeOpt.isEmpty()) {
+            return ApiResponse.error("路线不存在");
+        }
+        
+        List<PharmacyLocation> pharmacies = travelService.getNearbyPharmaciesForRoute(routeOpt.get());
+        return ApiResponse.success(pharmacies);
     }
 }
